@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f6fcfb">
+<title>Wrong Word</title>
+<style>
+:root{--ink:#0c2e2d;--soft:#47696a;--teal:#0f766e;--deep:#0b5a57;--line:#c3dedb;--tint:#e1f2ef}
+*{box-sizing:border-box}
+html{background:#dcefec}
+body{margin:0;min-height:100dvh;background:linear-gradient(175deg,#f6fcfb,#dcefec);color:var(--ink);font:17px/1.45 system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+main{max-width:440px;min-height:100dvh;margin:auto;padding:24px 20px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:20px}
+h1{font-size:34px;line-height:1.1;margin:0;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:22px;line-height:1.25;margin:0;text-wrap:balance}
+p{margin:0}.dim{color:var(--soft)}
+button,input{font:inherit;width:100%;min-height:54px;border-radius:14px;border:2px solid transparent;padding:10px 16px}
+button{background:linear-gradient(180deg,#12837a,var(--teal));color:#fff;font-weight:650;cursor:pointer;touch-action:manipulation}
+button:active{background:var(--deep)}
+button.alt{background:transparent;color:var(--deep);border-color:#7fb5b0}
+button.alt:active{background:var(--tint)}
+button:disabled{background:#c5dcd9;color:#3f6060;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #0c2e2d;outline-offset:2px}
+input{background:#fff;color:var(--ink);border-color:#86aeab}
+form{display:flex;flex-direction:column;gap:14px}
+label{display:flex;flex-direction:column;gap:6px;font-weight:600}
+#code{text-transform:uppercase}
+.room{font-size:56px;font-weight:800;letter-spacing:.14em;line-height:1;color:var(--teal)}
+.word{background:linear-gradient(150deg,#14897f,var(--deep));color:#fff;border-radius:20px;padding:22px 18px;text-align:center}
+.word b{display:block;font-size:36px;line-height:1.15;overflow-wrap:anywhere}
+.bar{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.bar div{min-width:0;padding:8px 10px;border-radius:12px;background:#fff;border:2px solid transparent;font-size:15px;line-height:1.3}
+.bar .now{border-color:var(--teal);background:var(--tint)}
+.bar .off{opacity:.6}
+.bar b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+li span{overflow-wrap:anywhere}li span:last-child{text-align:right;font-weight:600}
+li.empty{color:var(--soft)}
+.pick{background:#fff;color:var(--ink);border-color:#7fb5b0;text-align:left;padding:14px 16px}
+.pick small{display:block;font-size:16px;font-weight:400;color:var(--soft);overflow-wrap:anywhere}
+.pick[aria-pressed=true]{background:var(--tint);border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal)}
+#msg{color:#8a3b12;font-weight:600}#msg:empty{display:none}
+</style>
+</head>
+<body>
+<main><div id="app" style="display:contents"></div><p id="msg" role="status"></p></main>
+<script src="peerjs.min.js"></script>
+<script>
+const PAIRS=[["Coffee","Tea"],["Beach","Swimming pool"],["Guitar","Violin"],["Pizza","Burger"],["Dog","Wolf"],["Airplane","Helicopter"],["Snow","Ice"],["Doctor","Dentist"],["Cinema","Theater"],["Bicycle","Motorcycle"],["Lion","Tiger"],["Pencil","Pen"],["Moon","Sun"],["Hotel","Hospital"],["Chocolate","Caramel"],["Sofa","Bed"],["Train","Subway"],["Football","Rugby"],["Shark","Dolphin"],["Library","Bookstore"],["Butter","Cheese"],["Rain","Shower"],["Vampire","Zombie"],["Castle","Palace"],["Lake","River"],["Laptop","Tablet"],["Pancake","Waffle"],["Birthday","Wedding"],["Pilot","Astronaut"],["Bee","Mosquito"],["Mirror","Window"],["Spoon","Fork"],["Orange","Lemon"],["Camping","Hiking"],["Police officer","Firefighter"],["Scarf","Tie"],["Volcano","Mountain"],["Candle","Lamp"],["Tennis","Badminton"],["Soup","Stew"],["Passport","Driver's license"],["Museum","Zoo"],["Horse","Donkey"],["Ketchup","Mustard"],["Elevator","Escalator"],["Desert","Jungle"],["Teacher","Coach"],["Watch","Bracelet"],["Ice cream","Yogurt"],["Pirate","Ninja"]];
+const PREFIX="wrongword-fdm-",ROUNDS=2,OPTS=window.PEER_OPTS||{};
+const app=document.getElementById("app"),msg=document.getElementById("msg");
+const say=t=>msg.textContent=t||"";
+const rnd=n=>crypto.getRandomValues(new Uint32Array(1))[0]%n;
+const norm=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+const store={get(k){try{return sessionStorage.getItem(k)}catch{return null}},set(k,v){try{sessionStorage.setItem(k,v)}catch{}}};
+let token=store.get("token");if(!token){token=Array.from({length:4},()=>rnd(4294967296).toString(36)).join("");store.set("token",token)}
+let peer,G=null,act=()=>{},room="",lastView="";
+
+function h(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+function show(...n){app.replaceChildren(...n)}
+
+/* ---------- host: holds the whole game, sends each player only their own view ---------- */
+function host(name){
+  say("Creating room…");
+  const A="ABCDEFGHJKMNPQRSTUVWXYZ";room=Array.from({length:4},()=>A[rnd(A.length)]).join("");
+  G={phase:"lobby",players:[{key:token,name,score:0,on:true}],used:[]};
+  peer=new Peer(PREFIX+room,OPTS);
+  peer.on("open",()=>{say();sync()});
+  peer.on("disconnected",()=>setTimeout(()=>{if(!peer.destroyed)peer.reconnect()},1500));
+  peer.on("error",e=>{
+    if(e.type==="unavailable-id"&&G.players.length===1){peer.destroy();return host(name)}
+    say("Connection problem. Check your internet.");if(!app.querySelector(".room")&&G.phase==="lobby"){peer.destroy();G=null;home(true)}
+  });
+  peer.on("connection",c=>{
+    let me=null;
+    c.on("data",d=>{
+      if(!d||typeof d!=="object")return;
+      if(d.t==="join"&&!me){
+        const key=String(d.key),nm=String(d.name||"").trim().slice(0,14);
+        me=G.players.find(p=>p.key===key&&p.key!==token);
+        if(!me){
+          if(G.players.length>=3){c.send({err:"This room is full.",stop:true});return}
+          let n=nm||"Player",i=2;while(G.players.some(p=>p.name===n))n=(nm||"Player")+" "+i++;
+          me={key,name:n,score:0};G.players.push(me);
+        }
+        me.conn=c;me.on=true;sync();
+      }else if(me&&me.conn===c)handle(me,d);
+    });
+    c.on("close",()=>{if(!me||me.conn!==c)return;me.on=false;if(G.phase==="lobby")G.players=G.players.filter(p=>p!==me);sync()});
+  });
+  act=d=>handle(G.players[0],d);
+}
+function handle(p,d){
+  const i=G.players.indexOf(p);
+  if(d.t==="start"&&i===0&&G.players.length===3&&(G.phase==="lobby"||G.phase==="result")){
+    if(G.used.length===PAIRS.length)G.used=[];
+    let k;do k=rnd(PAIRS.length);while(G.used.includes(k));G.used.push(k);
+    const f=rnd(2);Object.assign(G,{phase:"clue",word:PAIRS[k][f],fake:PAIRS[k][1-f],imp:rnd(3),first:rnd(3),clues:[],votes:{}});
+  }else if(d.t==="clue"&&G.phase==="clue"&&i===turn()){
+    const t=String(d.text||"").trim().slice(0,24),mine=norm(i===G.imp?G.fake:G.word);
+    if(!norm(t))return;
+    if(norm(t).includes(mine))return tell(p,{err:"You can't use your own word."});
+    if(G.clues.some(c=>norm(c.text)===norm(t)))return tell(p,{err:"That clue was already used."});
+    G.clues.push({by:i,text:t});if(G.clues.length===3*ROUNDS)G.phase="vote";
+  }else if(d.t==="vote"&&G.phase==="vote"&&G.votes[i]===undefined&&[0,1,2].includes(d.who)&&d.who!==i){
+    G.votes[i]=d.who;
+    if(Object.keys(G.votes).length===3){
+      G.caught=Object.values(G.votes).filter(v=>v===G.imp).length===2;
+      if(G.caught)G.players.forEach((q,j)=>{if(j!==G.imp)q.score++});else G.players[G.imp].score+=2;
+      G.phase="result";
+    }
+  }else return;
+  sync();
+}
+const turn=()=>(G.first+G.clues.length)%3;
+function tell(p,m){if(p===G.players[0])receive(m);else if(p.conn&&p.conn.open)p.conn.send(m)}
+function sync(){
+  G.players.forEach((p,i)=>{
+    const v={phase:G.phase,me:i,room,players:G.players.map(q=>({name:q.name,score:q.score,on:q.on}))};
+    if(G.phase!=="lobby"){v.word=i===G.imp?G.fake:G.word;v.clues=G.clues}
+    if(G.phase==="clue")v.turn=turn();
+    if(G.phase==="vote")v.voted=Object.keys(G.votes).map(Number);
+    if(G.phase==="result")Object.assign(v,{imp:G.imp,real:G.word,fake:G.fake,votes:G.votes,caught:G.caught});
+    tell(p,v);
+  });
+}
+
+/* ---------- guest ---------- */
+function join(name,code){
+  room=code;store.set("room",code);let stopped=false,conn,wait;
+  say("Joining…");
+  const retry=()=>{if(stopped)return;clearTimeout(wait);wait=setTimeout(connect,2000)};
+  const giveUp=t=>{stopped=true;clearTimeout(wait);peer.destroy();lastView="";home(true);say(t)};
+  function connect(){
+    if(stopped)return;
+    if(peer.disconnected){peer.reconnect();return retry()}
+    const c=conn=peer.connect(PREFIX+code,{reliable:true});
+    c.on("open",()=>{clearTimeout(wait);say();c.send({t:"join",key:token,name})});
+    c.on("data",d=>{if(c!==conn)return;if(d.stop)return giveUp(d.err);receive(d)});
+    c.on("close",()=>{if(c===conn&&!stopped){say("Reconnecting…");retry()}});
+    clearTimeout(wait);wait=setTimeout(()=>{if(!c.open){say("Still connecting… If this lasts, try another Wi-Fi or mobile data.");connect()}},12000);
+  }
+  peer=new Peer(OPTS);let up=false;
+  peer.on("open",()=>{if(!up){up=true;connect()}});
+  peer.on("error",e=>{
+    if(e.type==="peer-unavailable"&&!lastView)return giveUp("No room with that code.");
+    if(!up)return giveUp("Connection problem. Check your internet.");
+    say("Reconnecting…");retry();
+  });
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!stopped&&up&&!(conn&&conn.open))connect()});
+  act=d=>{if(conn&&conn.open)conn.send(d);else say("Reconnecting…")};
+}
+
+/* ---------- screens ---------- */
+function receive(v){
+  if(v.err)return say(v.err);
+  const s=JSON.stringify(v);if(s===lastView)return;
+  const draft=app.querySelector("#clue");const keep=draft&&v.phase==="clue"&&v.turn===v.me?draft.value:"";
+  if(v.turn===v.me&&!(draft&&keep)&&navigator.vibrate)navigator.vibrate(60);
+  lastView=s;say();render(v);
+  const box=app.querySelector("#clue");if(box){box.value=keep;box.focus()}
+}
+const list=rows=>h("ul",{},...rows.map(([a,b])=>h("li",{},h("span",{textContent:a}),h("span",{textContent:b}))));
+const btn=(t,f,alt)=>h("button",{type:"button",textContent:t,onclick:f,className:alt?"alt":""});
+const wordCard=v=>h("div",{className:"word"},"Your word",h("b",{textContent:v.word}));
+const bar=v=>h("div",{className:"bar"},...v.players.map((p,i)=>h("div",{className:(v.turn===i?"now ":"")+(p.on?"":"off")},h("b",{textContent:i===v.me?"You":p.name}),`${p.score} pt${p.score===1?"":"s"}`)));
+let picked=null;
+const clues=v=>list(v.clues.map(c=>[v.players[c.by].name,c.text]));
+function render(v){
+  const P=v.players,isHost=v.me===0,out=[],off=P.filter(p=>!p.on).map(p=>p.name);
+  document.title=v.phase==="clue"&&v.turn===v.me?"Your turn! Wrong Word":"Wrong Word";
+  if(v.phase!=="vote")picked=null;
+  if(v.phase!=="lobby")out.push(bar(v));
+  if(v.phase==="lobby"){
+    const link=location.origin+location.pathname+"#"+v.room;
+    out.push(h("p",{className:"dim",textContent:"Room code"}),h("div",{className:"room",textContent:v.room}),
+      btn("Invite friends",async()=>{try{if(navigator.share)await navigator.share({title:"Wrong Word",url:link});else{await navigator.clipboard.writeText(link);say("Link copied.")}}catch(e){if(e.name!=="AbortError")say(link)}},true),
+      h("ul",{},...[0,1,2].map(i=>P[i]?h("li",{},h("span",{textContent:P[i].name}),h("span",{textContent:i===v.me?"You":"Ready"})):h("li",{className:"empty",textContent:"Empty seat"}))));
+    if(isHost)out.push(h("button",{textContent:P.length<3?`Waiting for ${3-P.length} more`:"Start game",disabled:P.length<3,onclick:()=>act({t:"start"})}));
+    else out.push(h("p",{className:"dim",textContent:P.length<3?"Waiting for players…":`Waiting for ${P[0].name} to start…`}));
+  }
+  if(v.phase==="clue"){
+    out.push(wordCard(v),h("p",{className:"dim",textContent:`Clue round ${Math.floor(v.clues.length/3)+1} of ${ROUNDS}. Hint at your word without giving it away.`}));
+    if(v.turn===v.me){
+      const i=h("input",{id:"clue",maxLength:24,autocomplete:"off",required:true});
+      out.push(h("form",{onsubmit:e=>{e.preventDefault();act({t:"clue",text:i.value})}},h("label",{},"Your turn: give a short clue",i),h("button",{textContent:"Send clue"})));
+    }else out.push(h("h2",{textContent:`${P[v.turn].name} is giving a clue…`}));
+    out.push(clues(v));
+  }
+  if(v.phase==="vote"){
+    out.push(wordCard(v));
+    if(v.voted.includes(v.me))out.push(clues(v),h("h2",{textContent:"Vote sent. Waiting for the others…",className:"wait"}));
+    else out.push(h("h2",{textContent:"Who has the wrong word?"}),...P.map((p,i)=>i===v.me?"":h("button",{type:"button",className:"pick",ariaPressed:String(picked===i),ariaLabel:p.name,onclick:()=>{picked=i;render(v)}},p.name,h("small",{textContent:v.clues.filter(c=>c.by===i).map(c=>c.text).join(", ")}))),
+      h("button",{type:"button",textContent:picked===null?"Pick a player":`Vote for ${P[picked].name}`,disabled:picked===null,onclick:()=>act({t:"vote",who:picked})}));
+  }
+  if(v.phase==="result"){
+    out.push(h("h1",{textContent:`${v.imp===v.me?"You":P[v.imp].name} had the wrong word`}),
+      h("p",{textContent:v.caught?"Caught. The other two get 1 point each.":"Not caught. The imposter gets 2 points."}),
+      list([["Right word",v.real],["Wrong word",v.fake]]),
+      h("h2",{textContent:"Who voted for whom"}),list(P.map((p,i)=>[p.name,P[v.votes[i]].name])));
+    out.push(isHost?btn("Next round",()=>act({t:"start"})):h("p",{className:"dim",textContent:`Waiting for ${P[0].name} to start the next round…`}));
+  }
+  if(off.length)out.push(h("p",{className:"dim",textContent:`${off.join(", ")} lost connection. The game continues when they return.`}));
+  show(...out);
+}
+const saved=()=>{try{return localStorage.getItem("name")||""}catch{return""}};
+function home(keep){
+  const old=saved(),inv=(location.hash.slice(1)||(keep&&store.get("room"))||"").toUpperCase().replace(/[^A-Z]/g,"").slice(0,4);
+  const invited=!!location.hash&&inv.length===4;
+  const n=h("input",{id:"name",maxLength:14,autocomplete:"nickname",value:old});
+  const c=h("input",{id:"code",maxLength:4,autocomplete:"off",value:inv});
+  const go=f=>{const x=n.value.trim();if(!x){say("Enter your name.");n.focus();return}try{localStorage.setItem("name",x)}catch{};if(!window.Peer)return say("Game failed to load. Refresh the page.");app.querySelectorAll("button").forEach(b=>b.disabled=true);f(x)};
+  show(h("h1",{textContent:"Wrong Word"}),h("p",{className:"dim",textContent:"Three players. Two share a word, one has a different word and isn't told. Give clues, then vote."}),
+    h("form",{onsubmit:e=>{e.preventDefault();const k=c.value.trim().toUpperCase();if(!/^[A-Z]{4}$/.test(k)){say("Enter the 4-letter room code.");c.focus();return}go(x=>join(x,k))}},
+      h("label",{},"Your name",n),invited?"":h("label",{},"Room code",c),h("button",{textContent:invited?`Join room ${inv}`:"Join room"})),
+    btn(invited?"Create my own room":"Create a room",()=>go(host),true));
+}
+home();
+</script>
+</body>
+</html>
